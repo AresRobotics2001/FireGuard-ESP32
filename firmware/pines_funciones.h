@@ -4,25 +4,27 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include <PubSubClient.h>
+#include "config.h"
+#include "secrets.h"
 
 // =========================================================
 // ASIGNACIÓN DE PINES - ESP32-S (38 PINES)
 // =========================================================
 namespace Pins {
     // Sensores
-    const int FLAMA = 18;      // Entrada digital
-    const int GAS = 34;        // Entrada analógica (ADC1_CH6)
-    const int LM35 = 35;       // Entrada analógica (ADC1_CH7)
+    constexpr int FLAMA = 18;           // Entrada digital
+    constexpr int GAS = 34;             // Entrada analógica (ADC1_CH6)
+    constexpr int LM35 = 35;            // Entrada analógica (ADC1_CH7)
 
     // Botones (Interrupciones)
-    const int BOTON_ACTIVACION = 13; 
-    const int BOTON_PARO = 19;       
+    constexpr int BOTON_ACTIVACION = 13;
+    constexpr int BOTON_PARO = 19;
 
     // Actuadores
-    const int EXTRACTOR = 26;   
-    const int VALVULA = 27;     
-    const int BUZZER = 14;      
-    const int LED_EMERGENCIA = 32; 
+    constexpr int EXTRACTOR = 26;
+    constexpr int VALVULA = 27;
+    constexpr int BUZZER = 14;
+    constexpr int LED_EMERGENCIA = 32;
 }
 
 // =========================================================
@@ -31,14 +33,13 @@ namespace Pins {
 class SensorManager {
 private:
     unsigned long ultimoMuestreo;
-    const unsigned long intervaloMuestreo = 500; // Leer cada 500ms
 
 public:
     int nivelHumo;
     float temperatura;
     bool fuegoDetectado;
 
-    SensorManager() : ultimoMuestreo(0), nivelHumo(0), temperatura(0.0), fuegoDetectado(false) {}
+    SensorManager() : ultimoMuestreo(0), nivelHumo(0), temperatura(0.0f), fuegoDetectado(false) {}
 
     void inicializar() {
         pinMode(Pins::FLAMA, INPUT);
@@ -47,15 +48,15 @@ public:
     }
 
     void actualizar(unsigned long tiempoActual) {
-        if (tiempoActual - ultimoMuestreo >= intervaloMuestreo) {
+        if (tiempoActual - ultimoMuestreo >= Config::INTERVALO_MUESTREO_MS) {
             ultimoMuestreo = tiempoActual;
 
-            fuegoDetectado = (digitalRead(Pins::FLAMA) == HIGH); 
+            fuegoDetectado = (digitalRead(Pins::FLAMA) == HIGH);
             nivelHumo = analogRead(Pins::GAS);
 
             int rawLM35 = analogRead(Pins::LM35);
-            float voltaje = (rawLM35 / 4095.0) * 3.3;
-            temperatura = voltaje * 100.0; 
+            float voltaje = (rawLM35 / 4095.0f) * 3.3f;
+            temperatura = voltaje * 100.0f;
         }
     }
 };
@@ -91,7 +92,7 @@ public:
         digitalWrite(Pins::LED_EMERGENCIA, LOW);
     }
 
-    void parpadearAlerta(unsigned long tiempoActual, unsigned long intervalo) {
+    void parpadearAlerta(unsigned long tiempoActual, unsigned long intervalo = Config::INTERVALO_PARPADEO_MS) {
         if (tiempoActual - ultimaAlerta >= intervalo) {
             ultimaAlerta = tiempoActual;
             estadoBuzzerLed = !estadoBuzzerLed;
@@ -109,40 +110,27 @@ private:
     WiFiClient espClient;
     PubSubClient client;
     unsigned long ultimoEnvio;
-    const unsigned long intervaloEnvio = 2000; // Publicar telemetría cada 2 segundos
-
-    // CREDENCIALES DE RED (Edítalas con tus datos reales)
-    const char* ssid = "Insertar nombre ssid";
-    const char* password = "Insertar contraseña";
-    
-    // CONFIGURACIÓN DEL BROKER (La IP de tu PC ejecutando Mosquitto)
-    const char* mqtt_server = "IP de la PC aqui"; 
-    const int mqtt_port = 1883;
-
-    // TÓPICOS
-    const char* TOPICO_TELEMETRIA = "esp32/sistema/datos";
-    const char* TOPICO_CONTROL = "esp32/sistema/control";
 
 public:
     MqttManager() : client(espClient), ultimoEnvio(0) {}
 
     void inicializar(MQTT_CALLBACK_SIGNATURE) {
         ultimoEnvio = 0;
-        
+
         Serial.print("\n[WIFI] Conectando a: ");
-        Serial.println(ssid);
-        WiFi.begin(ssid, password);
-        
+        Serial.println(WIFI_SSID);
+        WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+
         while (WiFi.status() != WL_CONNECTED) {
             delay(500); // Retraso aceptable exclusivo de la configuración inicial
             Serial.print(".");
         }
-        
+
         Serial.println("\n[WIFI] ¡Conectado con éxito!");
         Serial.print("[WIFI] IP Asignada: ");
         Serial.println(WiFi.localIP());
 
-        client.setServer(mqtt_server, mqtt_port);
+        client.setServer(MQTT_BROKER_HOST, MQTT_BROKER_PORT);
         client.setCallback(callback);
     }
 
@@ -150,14 +138,14 @@ public:
         while (!client.connected()) {
             Serial.print("[MQTT] Intentando conectar al Broker... ");
             String clientId = "ESP32S-Cliente-" + String(random(0xffff), HEX);
-            
+
             if (client.connect(clientId.c_str())) {
                 Serial.println("¡Conectado exitosamente!");
-                client.subscribe(TOPICO_CONTROL);
-                Serial.printf("[MQTT] Suscrito al tópico: %s\n", TOPICO_CONTROL);
+                client.subscribe(Config::TOPICO_CONTROL);
+                Serial.printf("[MQTT] Suscrito al tópico: %s\n", Config::TOPICO_CONTROL);
             } else {
                 Serial.printf("Falló (Código de error: %d). Reintentando en 2 segundos...\n", client.state());
-                delay(2000); 
+                delay(2000);
             }
         }
     }
@@ -167,16 +155,16 @@ public:
     }
 
     void enviarTelemetria(unsigned long tiempoActual, float temp, int humo, bool fuego, bool manual) {
-        if (tiempoActual - ultimoEnvio >= intervaloEnvio) {
+        if (tiempoActual - ultimoEnvio >= Config::INTERVALO_TELEMETRIA_MS) {
             ultimoEnvio = tiempoActual;
 
             if (client.connected()) {
                 char payload[150];
-                snprintf(payload, sizeof(payload), 
-                         "{\"temperatura\":%.2f,\"humo\":%d,\"fuego\":%s,\"manual\":%s}", 
+                snprintf(payload, sizeof(payload),
+                         "{\"temperatura\":%.2f,\"humo\":%d,\"fuego\":%s,\"manual\":%s}",
                          temp, humo, fuego ? "true" : "false", manual ? "true" : "false");
-                
-                client.publish(TOPICO_TELEMETRIA, payload);
+
+                client.publish(Config::TOPICO_TELEMETRIA, payload);
                 Serial.print("[MQTT Envíos] Payload publicado: ");
                 Serial.println(payload);
             }
