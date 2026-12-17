@@ -1,0 +1,17 @@
+# Credenciales y configuración local
+firmware/secrets.h
+firmware/config.local.h
+
+# Archivos temporales de editores y compilación
+*.o
+*.elf
+*.bin
+*.hex
+*.bak
+*.tmp
+.pio/
+build/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
